@@ -529,7 +529,7 @@ void GraphicsPipeline::init_cubemap(VkDevice device, VkPhysicalDevice physicalDe
     vkDestroyBuffer(device, stagingBuffer, nullptr);
     vkFreeMemory(device, stagingMemory, nullptr);
 
-    cubemap.skyboxEnabled = 1u;
+    cubemap.skyboxEnabled = 0u; // TODO: This should have a toggle keybind.
     std::cout << "[init] cubemap loaded from " << fullPath << " (" << faceSize << "x" << faceSize << " per face)\n";
 }
 

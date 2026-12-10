@@ -11,8 +11,11 @@ so there's no reason to give them access to ComputePipeline's private state. */
 namespace {
 
 struct ComputePushConstants {
-    float    dt;
-    uint32_t gridResolution;
+    float      dt = 0.0f;
+    uint32_t   gridResolution = 0;
+    float      _pad0[2] = {0.0f, 0.0f};   // explicit padding to the 16-byte boundary HLSL requires before emitterPos
+    glm::vec3  emitterPos = glm::vec3(0.0f);
+    uint32_t   emitterActive = 0;
 };
 
 uint32_t find_memory_type(VkPhysicalDevice physicalDevice, uint32_t typeFilter, VkMemoryPropertyFlags properties) {
@@ -236,7 +239,7 @@ void ComputePipeline::cleanup(VkDevice device) {
     vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
 }
 
-void ComputePipeline::record(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, uint32_t frameIndex) {
+void ComputePipeline::record(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, uint32_t frameIndex, const glm::vec3& emitterPos, bool emitterActive) {
     VkQueryPool pool = timestampPools[frameIndex];
     vkCmdResetQueryPool(cmd, pool, 0, kTimingRegionCount * 2);
 
@@ -248,7 +251,7 @@ void ComputePipeline::record(VkCommandBuffer cmd, const FluidGridResources& grid
     };
 
     begin_region(kTimingInject);
-    record_inject(cmd, grid, dt);
+    record_inject(cmd, grid, dt, emitterPos, emitterActive);
     end_region(kTimingInject);
     barrier(cmd);
 
@@ -329,8 +332,20 @@ void ComputePipeline::log_timings() const {
     std::cout << "  total: " << total << "\n";
 }
 
-void ComputePipeline::record_inject(VkCommandBuffer cmd, const FluidGridResources& grid, float dt) {
-    dispatch_pass(cmd, injectPipeline, layout, descriptorSets[fieldPingPong * 2 + pressurePingPong], grid.gridResolution, dt);
+void ComputePipeline::record_inject(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, const glm::vec3& emitterPos, bool emitterActive)
+{
+    ComputePushConstants pc{};
+    pc.dt             = dt;
+    pc.gridResolution = grid.gridResolution;
+    pc.emitterPos     = emitterPos;
+    pc.emitterActive  = emitterActive ? 1u : 0u;
+
+    VkDescriptorSet set = descriptorSets[fieldPingPong * 2 + pressurePingPong];
+    vkCmdBindPipeline(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, injectPipeline);
+    vkCmdBindDescriptorSets(cmd, VK_PIPELINE_BIND_POINT_COMPUTE, layout, 0, 1, &set, 0, nullptr);
+    vkCmdPushConstants(cmd, layout, VK_SHADER_STAGE_COMPUTE_BIT, 0, sizeof(pc), &pc);
+    uint32_t groups = workgroup_count(grid.gridResolution);
+    vkCmdDispatch(cmd, groups, groups, groups);
 }
 
 void ComputePipeline::record_buoyancy(VkCommandBuffer cmd, const FluidGridResources& grid, float dt) {

@@ -2,6 +2,7 @@
 #define COMPUTE_PIPELINE_H
 
 #include <vulkan/vulkan.h>
+#include <glm/glm.hpp>
 
 #include <cstdint>
 #include <vector>
@@ -33,7 +34,7 @@ public:
     void init(VkDevice device, uint32_t computeQueueFamily, uint32_t framesInFlight, float timestampPeriod);
     void cleanup(VkDevice device);
     // Orchestrates one full timestep in dependency order, inserting barriers between passes. This is what render_loop() should call normally.
-    void record(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, uint32_t frameIndex);  
+    void record(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, uint32_t frameIndex, const glm::vec3& emitterPos, bool emitterActive);
     // Profiling, called once per frame, right after FrameResources::begin_frame() has waited that frame's fence, to identify optimisation candidates.
     void read_timestamp_results(VkDevice device, uint32_t frameIndex);
     void log_timings() const;
@@ -49,7 +50,7 @@ public:
     void allocate_grid(VkDevice device, VkPhysicalDevice physicalDevice, VkQueue queue, uint32_t queueFamily, FluidGridResources& grid, uint32_t resolution);
     void free_grid(VkDevice device, FluidGridResources& grid);
     void update_descriptor_sets(VkDevice device, const FluidGridResources& grid);
-    void record_inject(VkCommandBuffer cmd, const FluidGridResources& grid, float dt);
+    void record_inject(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, const glm::vec3& emitterPos, bool emitterActive);
 
 private:
     // Performance logging enum

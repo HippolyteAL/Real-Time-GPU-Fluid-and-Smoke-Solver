@@ -25,6 +25,11 @@ namespace Constants {
     inline constexpr uint32_t GRID_RESOLUTION = 64;     // TODO: 64^2 for now, ultimately aiming for 128^3 
 }
 
+struct MouseInjection {
+    glm::vec3 gridPos = glm::vec3(0.5f);
+    bool      active  = false;
+};
+
 // These structs hold temporary values needed for initialization, easier to handle when grouped
 struct QueueFamilyIndices {
     std::optional<uint32_t> graphicsFamily; // Can also be used for compute, and is used for compute

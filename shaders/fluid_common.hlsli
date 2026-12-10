@@ -3,6 +3,8 @@
 struct PushConstants {
     float dt;
     uint  gridResolution;
+    float3 emitterPos;      // normalized [0,1] grid coords
+    uint  emitterActive;
 };
 [[vk::push_constant]] PushConstants pc;
 

@@ -38,6 +38,43 @@ void create_framebuffers(VkDevice device, SwapChain& sc, VkRenderPass renderPass
     }
 }
 
+MouseInjection compute_mouse_injection(GLFWwindow* window, const CameraUBO& cam, VkExtent2D extent) {
+    MouseInjection result;
+    if (glfwGetMouseButton(window, GLFW_MOUSE_BUTTON_LEFT) != GLFW_PRESS) {
+        return result;   // active stays false, nothing else matters
+    }
+
+    double mouseX, mouseY;
+    glfwGetCursorPos(window, &mouseX, &mouseY);
+    // GLFW cursor Y and Vulkan NDC Y both increase downward, unlike the projection matrix's Y term, which needs to correct for GLM's OpenGL-convention default
+    float ndcX = static_cast<float>(2.0 * mouseX / extent.width  - 1.0);
+    float ndcY = static_cast<float>(2.0 * mouseY / extent.height - 1.0);
+
+    glm::vec4 clipPos(ndcX, ndcY, 1.0f, 1.0f);
+    glm::vec4 worldFar = cam.invViewProj * clipPos;
+    worldFar /= worldFar.w;
+    glm::vec3 dir = glm::normalize(glm::vec3(worldFar) - cam.rayOrigin);
+
+    // Same box bounds as raymarch.frag.hlsl's BOX_MIN/BOX_MAX
+    glm::vec3 boxMin(-1.0f), boxMax(1.0f);
+    glm::vec3 invDir = 1.0f / dir;
+    glm::vec3 t0 = (boxMin - cam.rayOrigin) * invDir;
+    glm::vec3 t1 = (boxMax - cam.rayOrigin) * invDir;
+    glm::vec3 lo = glm::min(t0, t1), hi = glm::max(t0, t1);
+    float tNear = glm::max(glm::max(lo.x, lo.y), lo.z);
+    float tFar  = glm::min(glm::min(hi.x, hi.y), hi.z);
+
+    if (tNear >= tFar || tFar < 0.0f) {
+        return result;   // ray misses the box -> no injection
+    }
+
+    tNear = std::max(tNear, 0.0f);
+    glm::vec3 hitWorld = cam.rayOrigin + dir * tNear;
+    result.gridPos = (hitWorld - boxMin) / (boxMax - boxMin);   // [0,1] matches inject.hlsl's domain
+    result.active  = true;
+    return result;
+}
+
 CameraUBO build_camera_ubo(const Camera& camera, float aspectRatio) {
     float x = camera.camDistance * std::sin(camera.camPolar) * std::cos(camera.camAzimuth);
     float y = camera.camDistance * std::cos(camera.camPolar);
@@ -219,17 +256,17 @@ VkExtent2D choose_swap_extent(const VkSurfaceCapabilitiesKHR& capabilities, GLFW
 }
 
 void create_surface(RenderWindow& window) {
-#ifdef _WIN32
-    VkWin32SurfaceCreateInfoKHR createInfo{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
-    createInfo.hwnd      = glfwGetWin32Window(window.window);
-    createInfo.hinstance = GetModuleHandle(nullptr);
+    #ifdef _WIN32
+        VkWin32SurfaceCreateInfoKHR createInfo{ VK_STRUCTURE_TYPE_WIN32_SURFACE_CREATE_INFO_KHR };
+        createInfo.hwnd      = glfwGetWin32Window(window.window);
+        createInfo.hinstance = GetModuleHandle(nullptr);
 
-    if (vkCreateWin32SurfaceKHR(window.instance, &createInfo, nullptr, &window.surface) != VK_SUCCESS) {
-        throw std::runtime_error("failed to create Win32 surface");
-    }
-#else
-    #error "create_surface: only Win32 surface creation is implemented"
-#endif
+        if (vkCreateWin32SurfaceKHR(window.instance, &createInfo, nullptr, &window.surface) != VK_SUCCESS) {
+            throw std::runtime_error("failed to create Win32 surface");
+        }
+    #else
+        #error "create_surface: only Win32 surface creation is implemented"
+    #endif
 }
 
 void create_swap_chain(RenderWindow& window, SwapChain& sc) {
@@ -327,12 +364,16 @@ void VulkanContext::render_loop() {
 
         uint32_t imageIndex = frameResources->begin_frame(renderWindow.device, swapChain.swapChain);
 
+        // Camera now built before compute since injection needs it too.
+        CameraUBO cam = build_camera_ubo(camera, static_cast<float>(swapChain.extent.width) / swapChain.extent.height);
+        MouseInjection mouseInj = compute_mouse_injection(renderWindow.window, cam, swapChain.extent);
+
         // Compute
         VkCommandBuffer computeCmd = frameResources->acquire_compute_cmd_buffer();
         VkCommandBufferBeginInfo cbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
         vkBeginCommandBuffer(computeCmd, &cbi);
-        computePipeline->record(computeCmd, *fluidGrid, dt, frameIndex);
+        computePipeline->record(computeCmd, *fluidGrid, dt, frameIndex, mouseInj.gridPos, mouseInj.active);
         vkEndCommandBuffer(computeCmd);
         frameResources->submit_compute(renderWindow.graphicsQueue, computeCmd);
 
@@ -341,10 +382,8 @@ void VulkanContext::render_loop() {
         VkCommandBuffer graphicsCmd = frameResources->acquire_graphics_cmd_buffer();
         vkBeginCommandBuffer(graphicsCmd, &cbi);
 
-        CameraUBO cam = build_camera_ubo(camera, static_cast<float>(swapChain.extent.width) / swapChain.extent.height);
-        graphicsPipeline->update_camera(frameIndex, cam);
-
         uint32_t currentField = computePipeline->current_field_index();
+        graphicsPipeline->update_camera(frameIndex, cam);
         graphicsPipeline->record_skybox(graphicsCmd, swapChain.framebuffers[imageIndex], swapChain.extent, frameIndex);
         graphicsPipeline->record_volume(graphicsCmd, *fluidGrid, currentField, frameIndex);
 
@@ -354,7 +393,10 @@ void VulkanContext::render_loop() {
         frameResources->present(renderWindow.presentQueue, swapChain.swapChain, imageIndex);
 
         // NOTE: arbitrary timing, might be worth looking into later
-        if (++logCounter >= 60) {
+        if (++logCounter >= 600) {
+            std::cout << "[debug] azimuth=" << camera.camAzimuth << " eye=(" << cam.rayOrigin.x << ","
+                << cam.rayOrigin.y << "," << cam.rayOrigin.z << ") inject=" << mouseInj.active
+                << " grid=(" << mouseInj.gridPos.x << "," << mouseInj.gridPos.y << "," << mouseInj.gridPos.z << ")\n";
             computePipeline->log_timings();
             logCounter = 0;
         }
