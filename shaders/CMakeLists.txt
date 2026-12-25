@@ -3,7 +3,10 @@ if(NOT DXC_EXECUTABLE)
     message(FATAL_ERROR "dxc not found — check Vulkan SDK install / VULKAN_SDK env var")
 endif()
 
-set(SHADER_COMMON ${CMAKE_CURRENT_SOURCE_DIR}/fluid_common.hlsli)
+set(SHADER_COMMON
+    ${CMAKE_CURRENT_SOURCE_DIR}/fluid_common.hlsli
+    ${CMAKE_CURRENT_SOURCE_DIR}/constants.h
+)
 set(SHADER_OUTPUTS "")
 
 function(add_hlsl_shader TARGET_NAME SOURCE PROFILE)

@@ -1,8 +1,8 @@
 #ifndef COMPUTE_PIPELINE_H
 #define COMPUTE_PIPELINE_H
 
-#include <vulkan/vulkan.h>
 #include <glm/glm.hpp>
+#include <vulkan/vulkan.h>
 
 #include <cstdint>
 #include <vector>
@@ -31,7 +31,7 @@ class ComputePipeline {
 public:
     uint32_t jacobiIterations = 40;   // runtime tunable
 
-    void init(VkDevice device, uint32_t computeQueueFamily, uint32_t framesInFlight, float timestampPeriod);
+    void init(VkDevice device, uint32_t framesInFlight, float timestampPeriod);
     void cleanup(VkDevice device);
     // Orchestrates one full timestep in dependency order, inserting barriers between passes. This is what render_loop() should call normally.
     void record(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, uint32_t frameIndex, const glm::vec3& emitterPos, bool emitterActive);
@@ -70,21 +70,21 @@ private:
     float                    timestampPeriodNs = 1.0f;              // VkPhysicalDeviceLimits::timestampPeriod
     float                    lastTimings[kTimingRegionCount] = {};
 
-    VkPipeline  injectPipeline;  // Heat and density injection
+    VkPipeline  injectPipeline         = VK_NULL_HANDLE;      // Heat and density injection
 
-    VkPipeline  buoyancyPipeline;
-    VkPipeline  advectVelocityPipeline;
-    VkPipeline  divergencePipeline;         // compute velocity divergence, feeds Jacobi
-    VkPipeline  jacobiPipeline;
+    VkPipeline  buoyancyPipeline       = VK_NULL_HANDLE;
+    VkPipeline  advectVelocityPipeline = VK_NULL_HANDLE;
+    VkPipeline  divergencePipeline     = VK_NULL_HANDLE;      // compute velocity divergence, feeds Jacobi
+    VkPipeline  jacobiPipeline         = VK_NULL_HANDLE;
     uint32_t    fieldPingPong = 0;          // velocity/density/temperature parity, flips once per record()
     uint32_t    pressurePingPong = 0;       // pressure parity, flips once per Jacobi iteration, reset each frame
-    VkPipeline  projectionPipeline;         // subtract pressure gradient
-    VkPipeline  advectScalarsPipeline;
-    VkPipeline  boundaryPipeline;
+    VkPipeline  projectionPipeline     = VK_NULL_HANDLE;      // subtract pressure gradient
+    VkPipeline  advectScalarsPipeline  = VK_NULL_HANDLE;
+    VkPipeline  boundaryPipeline       = VK_NULL_HANDLE;
 
-    VkPipelineLayout              layout;               // can be shared as long as push constant layout matches
-    VkDescriptorSetLayout         descriptorSetLayout; 
-    VkDescriptorPool              descriptorPool;
+    VkPipelineLayout              layout                 = VK_NULL_HANDLE;      // can be shared as long as push constant layout matches
+    VkDescriptorSetLayout         descriptorSetLayout    = VK_NULL_HANDLE;
+    VkDescriptorPool              descriptorPool         = VK_NULL_HANDLE;
     std::vector<VkDescriptorSet>  descriptorSets;
 
     void barrier(VkCommandBuffer cmd);  // shared compute-to-compute memory barrier

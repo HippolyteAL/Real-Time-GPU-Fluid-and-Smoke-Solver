@@ -1,17 +1,20 @@
 #include "vulkan_context.h"
 
+#include "../shaders/fluid_params.h"   // FLUID_BOX_MIN / FLUID_BOX_MAX, shared with raymarch.frag.hlsl
 #include "compute_pipeline.h"       // full def of ComputePipeline & FluidGridResources
-#include "graphics_pipeline.h"      // full def of GraphicsPipeline & Cubemap
-#include "frame_resources.h"        // full def of FrameResources
 #include "debug_utils_messenger.h"  // debug messenger
+#include "frame_resources.h"        // full def of FrameResources
+#include "graphics_pipeline.h"      // full def of GraphicsPipeline
 
-#include <GLFW/glfw3native.h>       // Needs system to be defined in CMakeList.txt
-
-#include <glm/glm.hpp>                  
+#ifdef _WIN32
+    #include <GLFW/glfw3native.h>           // Needs system to be defined in CMakeList.txt
+#endif
+#include <glm/ext/matrix_transform.hpp>     // Camera
+#include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>            // Camera
-#include <glm/ext/matrix_transform.hpp>     // Camera    
 
 #include <algorithm>
+#include <chrono>
 #include <cstring>
 #include <iostream>
 #include <limits>
@@ -55,8 +58,7 @@ MouseInjection compute_mouse_injection(GLFWwindow* window, const CameraUBO& cam,
     worldFar /= worldFar.w;
     glm::vec3 dir = glm::normalize(glm::vec3(worldFar) - cam.rayOrigin);
 
-    // Same box bounds as raymarch.frag.hlsl's BOX_MIN/BOX_MAX
-    glm::vec3 boxMin(-1.0f), boxMax(1.0f);
+    glm::vec3 boxMin(FLUID_BOX_MIN), boxMax(FLUID_BOX_MAX);
     glm::vec3 invDir = 1.0f / dir;
     glm::vec3 t0 = (boxMin - cam.rayOrigin) * invDir;
     glm::vec3 t1 = (boxMax - cam.rayOrigin) * invDir;
@@ -360,9 +362,8 @@ void VulkanContext::render_loop() {
         dt = std::min(dt, 1.0f / 30.0f);    // clamp against a debugger pause or stall
 
         uint32_t frameIndex = frameResources->current_frame_index();
-        computePipeline->read_timestamp_results(renderWindow.device, frameIndex);   // pull last frame's timings first
-
         uint32_t imageIndex = frameResources->begin_frame(renderWindow.device, swapChain.swapChain);
+        computePipeline->read_timestamp_results(renderWindow.device, frameIndex);   // after the fence wait in begin_frame()
 
         // Camera now built before compute since injection needs it too.
         CameraUBO cam = build_camera_ubo(camera, static_cast<float>(swapChain.extent.width) / swapChain.extent.height);
@@ -372,29 +373,33 @@ void VulkanContext::render_loop() {
         VkCommandBuffer computeCmd = frameResources->acquire_compute_cmd_buffer();
         VkCommandBufferBeginInfo cbi{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
         cbi.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-        vkBeginCommandBuffer(computeCmd, &cbi);
+        if (vkBeginCommandBuffer(computeCmd, &cbi) != VK_SUCCESS)
+            throw std::runtime_error("failed to begin compute command buffer");
         computePipeline->record(computeCmd, *fluidGrid, dt, frameIndex, mouseInj.gridPos, mouseInj.active);
-        vkEndCommandBuffer(computeCmd);
+        if (vkEndCommandBuffer(computeCmd) != VK_SUCCESS)
+            throw std::runtime_error("failed to record compute command buffer");
         frameResources->submit_compute(renderWindow.graphicsQueue, computeCmd);
 
         // Graphics
         // No explicit barrier needed here: FrameResources::submit_graphics already waits oncomputeFinishedSemaphore before the fragment stage.
         VkCommandBuffer graphicsCmd = frameResources->acquire_graphics_cmd_buffer();
-        vkBeginCommandBuffer(graphicsCmd, &cbi);
+        if (vkBeginCommandBuffer(graphicsCmd, &cbi) != VK_SUCCESS)
+            throw std::runtime_error("failed to begin graphics command buffer");
 
         uint32_t currentField = computePipeline->current_field_index();
         graphicsPipeline->update_camera(frameIndex, cam);
         graphicsPipeline->record_skybox(graphicsCmd, swapChain.framebuffers[imageIndex], swapChain.extent, frameIndex);
         graphicsPipeline->record_volume(graphicsCmd, *fluidGrid, currentField, frameIndex);
 
-        vkEndCommandBuffer(graphicsCmd);
+        if (vkEndCommandBuffer(graphicsCmd) != VK_SUCCESS)
+            throw std::runtime_error("failed to record graphics command buffer");
         frameResources->submit_graphics(renderWindow.graphicsQueue, graphicsCmd);
 
         frameResources->present(renderWindow.presentQueue, swapChain.swapChain, imageIndex);
 
         // NOTE: arbitrary timing, might be worth looking into later
         if (++logCounter >= 600) {
-            std::cout << "[debug] azimuth=" << camera.camAzimuth << " eye=(" << cam.rayOrigin.x << ","
+            std::cout << "[timing] azimuth=" << camera.camAzimuth << " eye=(" << cam.rayOrigin.x << ","
                 << cam.rayOrigin.y << "," << cam.rayOrigin.z << ") inject=" << mouseInj.active
                 << " grid=(" << mouseInj.gridPos.x << "," << mouseInj.gridPos.y << "," << mouseInj.gridPos.z << ")\n";
             computePipeline->log_timings();
@@ -577,7 +582,7 @@ void VulkanContext::init_vulkan() {
     frameResources   = std::make_unique<FrameResources>();
     fluidGrid        = std::make_unique<FluidGridResources>();
 
-    computePipeline->init(renderWindow.device, computeFamily, Constants::MAX_FRAMES_IN_FLIGHT, timestampPeriodNs);
+    computePipeline->init(renderWindow.device, Constants::MAX_FRAMES_IN_FLIGHT, timestampPeriodNs);
     computePipeline->allocate_grid(renderWindow.device, renderWindow.physicalDevice, renderWindow.graphicsQueue, computeFamily, *fluidGrid, Constants::GRID_RESOLUTION);
     computePipeline->update_descriptor_sets(renderWindow.device, *fluidGrid);
 

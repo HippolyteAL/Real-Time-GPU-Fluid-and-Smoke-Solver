@@ -2,11 +2,10 @@
 #define VULKAN_CONTEXT_H
 
 #include <GLFW/glfw3.h>
-
-#include <glm/glm.hpp>                  
+#include <glm/glm.hpp>
 #include <glm/gtc/constants.hpp>   // Camera
 
-#include <array>        // DEVICE_EXTENSIONS, init_cubemap's faces param
+#include <array>        // DEVICE_EXTENSIONS
 #include <cmath>        // std::acos in Camera
 #include <cstdint>      // uint32_t
 #include <memory>       // std::unique_ptr
@@ -71,16 +70,15 @@ struct Camera {
     float camAzimuth        = glm::radians(0.0f);   // horizontal angle from the meridian 0
     float camPolar          = glm::radians(90.0f);  // vertical angle from pole
     float camDistance       = 3.0f;
-    float CAM_ORBIT_SPEED   = 0.002f;
-    float CAM_ZOOM_SPEED    = 0.5f;
-    float CAM_DIST_MIN      = 0.01f;
-    float CAM_POLAR_MIN     = std::acos(0.999f);
-    float CAM_POLAR_MAX     = glm::pi<float>() - std::acos(0.999f);
+    static constexpr float         CAM_ORBIT_SPEED = 0.002f;
+    static constexpr float         CAM_ZOOM_SPEED  = 0.5f;
+    static constexpr float         CAM_DIST_MIN    = 0.01f;
+    static inline const float      CAM_POLAR_MIN   = std::acos(0.999f);
+    static inline const float      CAM_POLAR_MAX   = glm::pi<float>() - std::acos(0.999f);
 };
 
 struct  FluidGridResources; // compute_pipeline.h
 class   ComputePipeline;    // compute_pipeline.h
-struct  Cubemap;            // graphics_pipeline.h
 class   GraphicsPipeline;   // graphics_pipeline.h
 class   FrameResources;     // frame_resources.h
 

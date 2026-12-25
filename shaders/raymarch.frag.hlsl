@@ -1,3 +1,5 @@
+#include "fluid_params.h"
+
 // raymarch.frag.hlsl, placeholder unit-cube domain bounds. TODO: parameterize appropriately
 [[vk::binding(1,0)]] [[vk::combinedImageSampler]] Texture3D    densityTexture;
 [[vk::binding(1,0)]] [[vk::combinedImageSampler]] SamplerState densitySampler;
@@ -11,8 +13,8 @@ struct VSOutput { float4 position : SV_Position; float3 worldPos : TEXCOORD0; };
 
 static const int    STEP_COUNT = 64;
 static const float  ABSORPTION = 4.0;
-static const float3 BOX_MIN = float3(-1,-1,-1);
-static const float3 BOX_MAX = float3( 1, 1, 1);
+static const float3 BOX_MIN = float3(FLUID_BOX_MIN, FLUID_BOX_MIN, FLUID_BOX_MIN);
+static const float3 BOX_MAX = float3(FLUID_BOX_MAX, FLUID_BOX_MAX, FLUID_BOX_MAX);
 
 bool intersect_box(float3 origin, float3 dir, out float tNear, out float tFar) {
     float3 invDir = 1.0 / dir;

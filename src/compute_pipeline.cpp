@@ -52,7 +52,8 @@ void create_grid_image(VkDevice device, VkPhysicalDevice physicalDevice, uint32_
     allocInfo.memoryTypeIndex = find_memory_type(physicalDevice, memReq.memoryTypeBits, VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT);
     if (vkAllocateMemory(device, &allocInfo, nullptr, &memory) != VK_SUCCESS)
         throw std::runtime_error("failed to allocate grid image memory");
-    vkBindImageMemory(device, image, memory, 0);
+    if (vkBindImageMemory(device, image, memory, 0) != VK_SUCCESS)
+        throw std::runtime_error("failed to bind grid image memory");
 
     VkImageViewCreateInfo viewInfo{ VK_STRUCTURE_TYPE_IMAGE_VIEW_CREATE_INFO };
     viewInfo.image    = image;
@@ -132,11 +133,7 @@ void dispatch_pass(VkCommandBuffer cmd, VkPipeline pipeline, VkPipelineLayout la
 
 } // namespace
 
-void ComputePipeline::init(VkDevice device, uint32_t computeQueueFamily, uint32_t framesInFlight, float timestampPeriod) {
-    /* computeQueueFamily currently unused here since command pool ownership lives in FrameResources, not ComputePipeline. 
-    Kept as a parameter in case a future validation step (e.g. confirming pipeline compatibility with the family) needs it.*/
-    (void)computeQueueFamily;
-    
+void ComputePipeline::init(VkDevice device, uint32_t framesInFlight, float timestampPeriod) {
     // Profiling start
     timestampPeriodNs = timestampPeriod;
 
@@ -223,20 +220,20 @@ void ComputePipeline::init(VkDevice device, uint32_t computeQueueFamily, uint32_
 
 void ComputePipeline::cleanup(VkDevice device) {
     for (VkQueryPool pool : timestampPools) {
-        vkDestroyQueryPool(device, pool, nullptr);
+        if (pool != VK_NULL_HANDLE) vkDestroyQueryPool(device, pool, nullptr);
     }
-    vkDestroyPipeline(device, buoyancyPipeline, nullptr);
-    vkDestroyPipeline(device, advectVelocityPipeline, nullptr);
-    vkDestroyPipeline(device, divergencePipeline, nullptr);
-    vkDestroyPipeline(device, jacobiPipeline, nullptr);
-    vkDestroyPipeline(device, projectionPipeline, nullptr);
-    vkDestroyPipeline(device, advectScalarsPipeline, nullptr);
-    vkDestroyPipeline(device, boundaryPipeline, nullptr);
-    vkDestroyPipeline(device, injectPipeline, nullptr);
+    if (buoyancyPipeline       != VK_NULL_HANDLE) vkDestroyPipeline(device, buoyancyPipeline, nullptr);
+    if (advectVelocityPipeline != VK_NULL_HANDLE) vkDestroyPipeline(device, advectVelocityPipeline, nullptr);
+    if (divergencePipeline     != VK_NULL_HANDLE) vkDestroyPipeline(device, divergencePipeline, nullptr);
+    if (jacobiPipeline         != VK_NULL_HANDLE) vkDestroyPipeline(device, jacobiPipeline, nullptr);
+    if (projectionPipeline     != VK_NULL_HANDLE) vkDestroyPipeline(device, projectionPipeline, nullptr);
+    if (advectScalarsPipeline  != VK_NULL_HANDLE) vkDestroyPipeline(device, advectScalarsPipeline, nullptr);
+    if (boundaryPipeline       != VK_NULL_HANDLE) vkDestroyPipeline(device, boundaryPipeline, nullptr);
+    if (injectPipeline         != VK_NULL_HANDLE) vkDestroyPipeline(device, injectPipeline, nullptr);
 
-    vkDestroyPipelineLayout(device, layout, nullptr);
-    vkDestroyDescriptorPool(device, descriptorPool, nullptr);            // also frees its descriptor sets
-    vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
+    if (layout              != VK_NULL_HANDLE) vkDestroyPipelineLayout(device, layout, nullptr);
+    if (descriptorPool      != VK_NULL_HANDLE) vkDestroyDescriptorPool(device, descriptorPool, nullptr);    // also frees its descriptor sets
+    if (descriptorSetLayout != VK_NULL_HANDLE) vkDestroyDescriptorSetLayout(device, descriptorSetLayout, nullptr);
 }
 
 void ComputePipeline::record(VkCommandBuffer cmd, const FluidGridResources& grid, float dt, uint32_t frameIndex, const glm::vec3& emitterPos, bool emitterActive) {
@@ -319,14 +316,14 @@ void ComputePipeline::read_timestamp_results(VkDevice device, uint32_t frameInde
 }
 
 void ComputePipeline::log_timings() const {
-    static const char* kRegionNames[kTimingRegionCount] = {
+    static const char* REGION_NAMES[kTimingRegionCount] = {
         "inject", "buoyancy", "advect_velocity", "boundary(pre)", "divergence",
         "jacobi", "projection", "boundary(post)", "advect_scalars"
     };
     float total = 0.0f;
     std::cout << "[timing] compute breakdown (ms):\n";
     for (uint32_t i = 0; i < kTimingRegionCount; ++i) {
-        std::cout << "  " << kRegionNames[i] << ": " << lastTimings[i] << "\n";
+        std::cout << "  " << REGION_NAMES[i] << ": " << lastTimings[i] << "\n";
         total += lastTimings[i];
     }
     std::cout << "  total: " << total << "\n";
@@ -404,18 +401,21 @@ void ComputePipeline::allocate_grid(VkDevice device, VkPhysicalDevice physicalDe
     poolInfo.flags            = VK_COMMAND_POOL_CREATE_TRANSIENT_BIT;
     poolInfo.queueFamilyIndex = queueFamily;
     VkCommandPool transientPool;
-    vkCreateCommandPool(device, &poolInfo, nullptr, &transientPool);
+    if (vkCreateCommandPool(device, &poolInfo, nullptr, &transientPool) != VK_SUCCESS)
+        throw std::runtime_error("failed to create grid init command pool");
 
     VkCommandBufferAllocateInfo cbAlloc{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO };
     cbAlloc.commandPool        = transientPool;
     cbAlloc.level              = VK_COMMAND_BUFFER_LEVEL_PRIMARY;
     cbAlloc.commandBufferCount = 1;
     VkCommandBuffer cmd;
-    vkAllocateCommandBuffers(device, &cbAlloc, &cmd);
+    if (vkAllocateCommandBuffers(device, &cbAlloc, &cmd) != VK_SUCCESS)
+        throw std::runtime_error("failed to allocate grid init command buffer");
 
     VkCommandBufferBeginInfo beginInfo{ VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO };
     beginInfo.flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT;
-    vkBeginCommandBuffer(cmd, &beginInfo);
+    if (vkBeginCommandBuffer(cmd, &beginInfo) != VK_SUCCESS)
+        throw std::runtime_error("failed to begin grid init command buffer");
 
     std::array<VkImage, 9> allImages = {
         grid.velocity[0], grid.velocity[1], grid.density[0], grid.density[1],
@@ -441,13 +441,16 @@ void ComputePipeline::allocate_grid(VkDevice device, VkPhysicalDevice physicalDe
     for (VkImage img : allImages) {
         vkCmdClearColorImage(cmd, img, VK_IMAGE_LAYOUT_GENERAL, &zero, 1, &range);
     }
-    vkEndCommandBuffer(cmd);
+    if (vkEndCommandBuffer(cmd) != VK_SUCCESS)
+        throw std::runtime_error("failed to record grid init command buffer");
 
     VkSubmitInfo submit{ VK_STRUCTURE_TYPE_SUBMIT_INFO };
     submit.commandBufferCount = 1;
     submit.pCommandBuffers    = &cmd;
-    vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE);
-    vkQueueWaitIdle(queue);                                 // one time stall at init
+    if (vkQueueSubmit(queue, 1, &submit, VK_NULL_HANDLE) != VK_SUCCESS)
+        throw std::runtime_error("failed to submit grid init command buffer");
+    if (vkQueueWaitIdle(queue) != VK_SUCCESS)               // one time stall at init
+        throw std::runtime_error("failed to wait for grid init submission");
 
     vkDestroyCommandPool(device, transientPool, nullptr);   // also frees cmd
 
